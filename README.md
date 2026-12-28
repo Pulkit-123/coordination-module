@@ -1,82 +1,124 @@
-# Coordination Module
+# coord — Git-Native Team & Agent Coordination
 
-**Claude Code forgets your project between sessions. This fixes that.**
+[![CI](https://github.com/Pulkit-123/coordination-module/actions/workflows/ci.yml/badge.svg)](https://github.com/Pulkit-123/coordination-module/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-You spend an hour working out why Postgres and not SQLite, what that API does when the list
-is empty, why the obvious approach failed. Next session Claude knows none of it — so you
-explain it again, or you don't and it rebuilds the thing you already rejected.
+**Zero-infra coordination for small teams (2–5 people) where everyone brings their own AI coding agent.**
 
-This keeps those notes in the repo. Every Claude Code that opens the project reads them
-automatically.
+Most AI tools focus on either *one developer running multiple agents locally* (worktree dashboards) or *heavyweight enterprise memory* (MCP servers, vector DBs, Jira/Linear sync). Small and temporary teams — hackathons, side projects, coursework teams, early startups — don't want to host a server or maintain a process just so two teammates' Claude Code, Codex, or Antigravity sessions stop stepping on each other.
 
-**You don't do anything to maintain it.** No commands, no dashboard, no process. You talk
-and build normally; Claude writes things down and mentions it in a line.
+`coord` solves that with plain **git** and **one file per decision**. No server, no database, no API keys, zero runtime dependencies.
 
-## Install
+## How it works
 
-One command, then a restart that genuinely matters — Claude Code only looks for new skills
-at startup, and skipping it fails silently with no error.
-
-```bash
-git clone https://github.com/Pulkit-123/coordination-module.git ~/coordination-module && bash ~/coordination-module/install.sh
+```mermaid
+flowchart LR
+    A["Teammate A\n(Claude Code)"] -->|"coord overlap"| G["Git branches,\nworktrees & PRs"]
+    B["Teammate B\n(Codex)"] -->|"coord overlap"| G
+    C["Teammate C\n(Antigravity)"] -->|"coord status"| G
+    A -->|"coord decide"| D["docs/decisions/\nYYYY-MM-DD-slug.md"]
+    B -->|"coord why"| D
+    D -->|"reviewed in PR"| G
 ```
 
-Quit Claude Code and reopen it. To confirm it took, ask any project *"what can you remember
-about this project"* — if it has no idea, you didn't restart.
+## Quickstart (one-shot install)
 
-Once per machine. That's the whole setup.
+```bash
+pipx install "git+https://github.com/Pulkit-123/coordination-module.git"
+# or: uv tool install "git+https://github.com/Pulkit-123/coordination-module.git"
+```
 
-## Use
+Initialize any repo (idempotent — never overwrites existing files):
 
-Open a project and say *"remember things about this project"*. After that, just work.
+```bash
+cd your-repo
+coord init
+```
 
-What changes:
+That creates:
+- `AGENTS.md` — concise cross-agent protocol read by Codex, Cursor, Copilot, Gemini CLI, and others
+- `CLAUDE.md` — thin `@AGENTS.md` bridge for Claude Code (appends cleanly if one already exists)
+- `docs/decisions/` — one-file-per-decision directory + template
 
-- Start a session and you get two lines on what's different, not a status report
-- Decide something and the reasoning gets kept, so it isn't relitigated next month
-- Hit a dead end and it's noted, so you don't lose the same hour twice
-- Say *"I want to build X"* and you get a flow diagram and a plan before code gets written,
-  which is usually cheaper than rebuilding twice
+Optionally copy the thin skills from `skills/` into your agent's skills directory (`skills/team-coord`, `skills/why`).
 
-## Working with other people
+## Commands
 
-Add them as collaborators on GitHub. They run the install once and clone the repo — the
-notes travel with it, so their Claude Code starts with everything yours knows.
-
-Their chat history is private to them, which is exactly the problem this solves. Two people
-writing notes at the same moment both get kept, and if you both claim the same job you get
-told, because git won't tell you.
-
-## What's in the repo
-
-| File | What's in it |
+| Command | What it does |
 |---|---|
-| `CONTEXT.md` | Decisions and why, dead ends, what the project is and isn't |
-| `JOURNAL.md` | Reasoning, and arguments still open |
-| `IDEAS.md` | Things someone wanted |
-| `TASKS.md` | Who's on what |
-| `journeys/*.md` | One per feature: the flow as a diagram, plus what it must do |
+| `coord init [--name NAME]` | Idempotently scaffold `AGENTS.md`, `CLAUDE.md` bridge, and `docs/decisions/`. |
+| `coord status [--fetch] [--json]` | Show current branch, uncommitted files, worktrees, active peer branches/PRs, and stalled branches (>10d). |
+| `coord overlap [--fetch] [--strict] [--json]` | Detect **real 3-way merge conflicts** (`git merge-tree --write-tree`), same-file edits, and same-directory hotspots against peer worktrees, remote branches, and open PRs (via `gh`, graceful git-only fallback). |
+| `coord decide "<title>" [options]` | Create `docs/decisions/YYYY-MM-DD-slug.md` (with `--status`, `--choice`, `--rejected`, `--consequences`, `--supersedes`). |
+| `coord why "<topic>" [--json]` | Trace decisions across `docs/decisions/` (plus legacy v1 markdown files) and `git log -S` history, including deleted lines. |
+| `coord guard [--all] [--install-hook]` | Narrow pre-commit safety check (exposed secret prefixes, tracked/unignored `.env`, Supabase tables without RLS, destructive SQL). Exit `2` on blockers. |
 
-Plain markdown, plain git. No server, no API keys, no build step. It renders on GitHub if
-you ever want to look, and you mostly won't need to.
+### Example: catching a teammate collision early
 
-## Is this for you?
+```text
+$ coord overlap
+Found 1 overlapping branch(es) (current: 'feat/oauth', base: 'origin/main'):
 
-Worth it if the project outlives a weekend, or someone else is working on it, or you've
-already lost time re-explaining things.
+  - feat/session-refresh [PR #14] (remote, priya, 2026-12-27)
+      CONFLICT:  src/auth/session.py
+      SAME DIR:  src/auth/
+```
 
-Not worth it for a one-afternoon script. It's overhead, and you'd be right to skip it.
+`CONFLICT` comes from `git merge-tree --write-tree --name-only` (requires Git ≥2.38, gracefully skipped on older Git) — it probes a real 3-way merge **in memory without touching your working tree or `.git/index`**.
 
-## Notes
+Pass `--json` to any read command (`status`, `overlap`, `why`) for clean machine-readable output inside agent hooks or CI.
 
-`PLAN.md` has the design rationale and the failure modes found while stress-testing four
-simulated collaborators. Two things to know before changing how merging works:
+## Quantified trade-offs & measured benchmarks
 
-- **`merge=union` on the notes files is load-bearing.** Without it, two people writing at
-  once collide and git silently keeps one.
-- **That hides collisions in exchange**, so `check_collisions.py` exists to find them. It's
-  lexical only — semantically-identical entries need the model's judgment.
+### Measured locally (macOS, Python 3.14, Git 2.54, local temp repos, `--no-gh`)
 
-An earlier version had a dashboard, a priority-ranking command, and a table of commands to
-type. All removed: they required the user to do something extra, which is the one thing
-that guarantees a tool goes unused.
+| Active peer branches | `coord overlap` | `coord status` | `coord why` (1 topic, N ADR files) |
+|---:|---:|---:|---:|
+| 5 | 227 ms | 226 ms | 34 ms |
+| 20 | 699 ms | 688 ms | 39 ms |
+| 50 | 1,726 ms | 1,624 ms | 39 ms |
+
+*Scaling note:* `overlap` and `status` spawn 2 `git` subprocesses per peer branch (~34 ms/branch on this machine), plus 1 `git merge-tree` call **only** for branches with an exact file overlap. At 2–50 active branches, it runs in 0.2–1.7 s with zero daemon overhead.
+
+### Always-loaded context footprint (v1 vs v2)
+
+| File loaded by agents | v1 | v2 (`coord`) | Reduction |
+|---|---:|---:|---:|
+| Primary protocol (`AGENTS.md` / `CLAUDE.md`) | 7,246 B (~1,810 tok, 157 lines) | 1,263 B (~315 tok, 25 lines) | **−83%** |
+| Coordination skill (`SKILL.md`) | 31,566 B (~7,890 tok, 649 lines) | 1,898 B (~475 tok, 34 lines) | **−94%** |
+
+*(Token estimates use the standard ~4 bytes/token heuristic on UTF-8 English markdown.)*
+
+### Why git-only instead of an MCP server or vector DB?
+
+| Trade-off | `coord` (git-only + per-file ADRs) | Shared MCP / vector DB server |
+|---|---|---|
+| **Runtime dependencies** | 0 (Python stdlib + `git`; optional `gh`) | Server process, DB, auth, backups |
+| **Setup steps for a new teammate** | 1 install + clone repo (`AGENTS.md` is already there) | Client MCP config, endpoint URL, tokens |
+| **Works across Claude Code, Codex, Cursor** | Yes (`AGENTS.md` + CLI) | Only MCP-configured clients |
+| **Concurrent decision writes** | One file per decision = 0 `merge=union` row dupes | Needs locks, CRDTs, or write governance |
+| **Decision reviewability** | Reviewed in the same PR as the code | Out-of-band state |
+| **Where this loses (explicit limits)** | **1.** Linear ~34 ms/branch scan (noticeable past ~100+ active branches). **2.** No visibility into unpushed local edits on a teammate's laptop. **3.** Keyword/pickaxe `why` search, not semantic embeddings. | Better once a team passes ~10 active devs or needs live cross-repo semantic search |
+
+## What changed from v1
+
+v1 was a Claude-Code-only skill bundle that mixed team memory with beginner coaching, `merge=union` shared markdown tables (`TASKS.md`), lexical fuzzy matching, and direct pushes to `main`. v2 strips it down to:
+- **Zero-dependency Python CLI** (`pyproject.toml`, `coord` entrypoint) + thin agent skills
+- **Git/PR truth** (`coord overlap`) instead of stale manual claim tables
+- **Conflict-free per-file ADRs** (`docs/decisions/`) instead of `merge=union` tables
+- **Cross-agent `AGENTS.md`** instead of Claude-only config
+
+The full v1 history remains in git history prior to the v2 release.
+
+## Development & tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+All tests run against isolated temporary git repositories covering `init` idempotency, filenames with spaces and renames, real 3-way `git merge-tree` conflict detection, empty/detached HEAD repos, stale branch reporting, decision creation/superseding chains, `why` history tracing (including deleted lines and legacy `CONTEXT.md`), and `guard` secret/RLS/hook checks.
+
+## License
+
+[MIT](LICENSE) © 2026 Pulkit
